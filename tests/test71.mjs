@@ -6,7 +6,7 @@ const ROOT=path.resolve(path.dirname(new URL(import.meta.url).pathname),'..');co
 const server=http.createServer((req,res)=>{let p=req.url.split('?')[0];if(p==='/')p='/editor.html';const fp=path.join(ROOT,p);
   if(!fs.existsSync(fp)){res.writeHead(404);res.end();return;}res.writeHead(200,{'Content-Type':MIME[path.extname(fp)]||'text/plain'});fs.createReadStream(fp).pipe(res);});
 await new Promise(r=>server.listen(0,r));const base=`http://127.0.0.1:${server.address().port}`;
-const b=await chromium.launch({executablePath:'/opt/pw-browsers/chromium-1194/chrome-linux/chrome'});
+const b=await chromium.launch({executablePath:'/opt/pw-browsers/chromium'});
 const ctx=await b.newContext({viewport:{width:1024,height:768}});const page=await ctx.newPage();
 const errors=[];page.on('pageerror',e=>errors.push('PAGEERR '+e.message));page.on('console',m=>{if(m.type()==='error'&&!/not valid JSON|プロジェクト形式/.test(m.text()))errors.push('CONSOLE '+m.text());});   // the junk-file rejections log on purpose
 await page.goto(base+'/editor.html',{waitUntil:'load'});await page.waitForTimeout(400);
