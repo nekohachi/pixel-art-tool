@@ -1256,6 +1256,16 @@ function newDocTab(w,h,name){if(convBackup)cancelConverter();
   ensureComp();fitView();renderPalette();setColorHex('#e6e8ee');refreshTimeline();render();updateUndoUI();renderTabs();
 }
 function setTabName(name){if(docTabs[curTab]){docTabs[curTab].name=name;renderTabs();}}
+// Is the current tab a blank, never-touched canvas (one empty layer, one frame, no history)?
+function tabIsBlank(){if(!docTabs.length||!doc)return true;
+  if(doc.layers.length!==1||doc.frames.length!==1||undoStack.length||redoStack.length||doc.convert)return false;
+  if(doc.masks&&doc.masks.size)return false;
+  for(const [,c] of doc.cels){for(let i=0;i<c.length;i++)if(c[i]>>>24)return false;}return true;}
+// Opening a file or making a new canvas must never destroy the drawing in the current tab:
+// a blank tab is reused (and renamed), anything else gets a NEW tab and the old one is kept as-is.
+function freshTab(name){if(convBackup)cancelConverter();
+  if(tabIsBlank()){if(name)setTabName(name);return;}
+  newDocTab(W,H,name);}
 
 /* ================= History ================= */
 let undoStack=[], redoStack=[];
@@ -4207,7 +4217,7 @@ $('#tabCancelClose').onclick=()=>{$('#tabCloseModal').classList.remove('show');p
 $$('#presets .hbtn').forEach(b=>b.onclick=()=>{$('#newW').value=b.dataset.w;$('#newH').value=b.dataset.h;});
 $('#sizeOk').onclick=()=>{const w=Math.max(1,Math.min(2048,+$('#newW').value|0)),h=Math.max(1,Math.min(2048,+$('#newH').value|0));
   $('#sizeModal').classList.remove('show');
-  if(sizeMode==='new'){newDoc(w,h);projHandle=null;toast(w+'×'+h+' 新規作成');}else resizeCanvas(w,h,resizeAnchor.ax,resizeAnchor.ay);};
+  if(sizeMode==='new'){freshTab();newDoc(w,h);projHandle=null;toast(w+'×'+h+' 新規作成');}else resizeCanvas(w,h,resizeAnchor.ax,resizeAnchor.ay);};
 // ax/ay: anchor (0=left/top, .5=centre, 1=right/bottom). Pixels keep their place relative to the anchor.
 function resizeCanvas(nw,nh,ax=0,ay=0){const ox=Math.round((nw-W)*ax),oy=Math.round((nh-H)*ay);
   cropCanvas(-ox,-oy,nw,nh,'サイズ変更 '+nw+'×'+nh+'（'+ANCHOR_NAMES[ax+','+ay]+'基準）');}
@@ -4289,7 +4299,7 @@ $('#fileImg').onchange=e=>{const f=e.target.files[0];if(!f)return;
   // PNG/その他画像: 元の画像サイズのまま新規キャンバスに読み込む
   loadImageFileRaw(f);e.target.value='';};
 function loadImageFileRaw(f){const img=new Image();
-  img.onload=()=>{importImageRaw(img);URL.revokeObjectURL(img.src);};
+  img.onload=()=>{importImageRaw(img,(f.name||'').replace(/\.[^.]+$/,''));URL.revokeObjectURL(img.src);};
   img.onerror=()=>toast('画像の読み込みに失敗');img.src=URL.createObjectURL(f);}
 
 /* ================= Illustration -> pixel-art converter (non-destructive) =================
@@ -4641,11 +4651,13 @@ $('#convApply').onclick=()=>{if(!convImg)return;convReturnToTab();
   if(back){undoStack=back.undo.slice();undoStack.push(back.snap);
     if(undoStack.length>HISTORY_MAX)undoStack.shift();redoStack=[];updateUndoUI();}
   convBackup=null;closeConverter();toast('変換しました '+r.gw+'×'+r.gh);};
-$('#convRaw').onclick=()=>{if(!convImg)return;convBackup=null;
+$('#convRaw').onclick=()=>{if(!convImg)return;const back=convBackup;convReturnToTab();
+  if(back){restore(back.snap);undoStack=back.undo;redoStack=back.redo;updateUndoUI();}   // the source tab keeps its own drawing
+  convBackup=null;
   if(convSeq){importGifRaw(convSeq);closeConverter();return;}
   importImageRaw(convImg);closeConverter();};
 // 元サイズ for a GIF: every frame as-is into a multi-frame doc (連番読み込み)
-function importGifRaw(seq){const N=seq.frames.length;newDoc(seq.w,seq.h);const L=doc.layers[0];
+function importGifRaw(seq){const N=seq.frames.length;freshTab();newDoc(seq.w,seq.h);const L=doc.layers[0];
   doc.frames=seq.frames.map(f=>({id:uid(),duration:f.delay}));
   seq.frames.forEach((f,i)=>{const cel=newCel();const d=f.data;
     for(let j=0;j<seq.w*seq.h;j++)cel[j]=rgba(d[j*4],d[j*4+1],d[j*4+2],d[j*4+3]);doc.cels.set(celKey(L.id,i),cel);});
@@ -4656,10 +4668,10 @@ function applyConvertResult(r,img,p){
   renderConvertedDoc(r);
   doc.convert={src:img.src,params:p};$('#mReconvert').style.display='';
 }
-function importImageRaw(img){
+function importImageRaw(img,name){
   let iw=img.width, ih=img.height;const CAP=2048;let scaled=false;
   if(iw>CAP||ih>CAP){const s=Math.min(CAP/iw,CAP/ih);iw=Math.max(1,Math.round(iw*s));ih=Math.max(1,Math.round(ih*s));scaled=true;}
-  newDoc(iw,ih);const tmp=document.createElement('canvas');tmp.width=iw;tmp.height=ih;
+  freshTab(name||undefined);newDoc(iw,ih);const tmp=document.createElement('canvas');tmp.width=iw;tmp.height=ih;
   const tc=tmp.getContext('2d');tc.imageSmoothingEnabled=false;tc.drawImage(img,0,0,iw,ih);
   const d=tc.getImageData(0,0,iw,ih).data;const cel=getCel(0,0);
   for(let i=0;i<iw*ih;i++)cel[i]=rgba(d[i*4],d[i*4+1],d[i*4+2],d[i*4+3]);
@@ -4800,7 +4812,7 @@ async function loadAse(ab){
   }
   for(const t of tasks){if(t.link!==undefined){const s=celBuf.get(t.li+':'+t.link);if(s)celBuf.set(t.li+':'+t.frame,s.slice());}}
   // Commit into the document model
-  W=w;H=h;
+  freshTab();W=w;H=h;
   doc={layers:ourLayers.length?ourLayers:[{id:uid(),name:'レイヤー 1',visible:true,opacity:255,locked:false}],
        frames:[],cels:new CelMap()};
   for(let f=0;f<nFrames;f++)doc.frames.push({id:uid(),duration:frameDur[f]||125});
@@ -4879,7 +4891,7 @@ function palette2set(hexes){
 }
 window.addEventListener('load',()=>{try{const bridge=sessionStorage.getItem('pxbridge');
   if(bridge){sessionStorage.removeItem('pxbridge');const img=new Image();
-    img.onload=()=>{newDoc(img.width,img.height);const cel=new Uint32Array(W*H);
+    img.onload=()=>{freshTab();newDoc(img.width,img.height);const cel=new Uint32Array(W*H);
       const tmp=document.createElement('canvas');tmp.width=W;tmp.height=H;const tc=tmp.getContext('2d');tc.drawImage(img,0,0);
       const d=tc.getImageData(0,0,W,H).data;for(let i=0;i<W*H;i++)cel[i]=rgba(d[i*4],d[i*4+1],d[i*4+2],d[i*4+3]);
       doc.cels.set(celKey(doc.layers[0].id,0),cel);refreshTimeline();render();toast('変換ツールから取り込みました');};
@@ -4976,6 +4988,7 @@ function loadProjectText(text,name,handle){try{applyProject(legacyFromObj(JSON.p
 async function loadProjectFile(file,handle){try{const u8=new Uint8Array(await file.arrayBuffer());
     applyProject(await parseProjectBytes(u8),file.name,handle);}catch(err){projLoadError(err);}}
 function applyProject(d,name,handle){
+    freshTab();
     W=d.W;H=d.H;
     doc={layers:d.layers,frames:d.frames,cels:d.cels,tags:d.tags||null,masks:d.masks||new Map()};migrateMasks(doc);
     palette=d.palette||DEFAULT_PAL.slice();
